@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Live rep counter</title>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light dark;
+--bg:#edf0f5;--card:#fff;--ink:#0f1720;--mute:#566273;--line:#d3d9e3;--acc:#2a55f0;--on:#fff;--ok:#0d7a54;--warn:#9a5200}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0b1017;--card:#151c27;--ink:#e8edf4;--mute:#98a5b7;--line:#263244;--acc:#86a8ff;--on:#0b1017;--ok:#4fd6a2;--warn:#f1b660}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0b1017;--card:#151c27;--ink:#e8edf4;--mute:#98a5b7;--line:#263244;--acc:#86a8ff;--on:#0b1017;--ok:#4fd6a2;--warn:#f1b660}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,"SF Pro Text",system-ui,"Segoe UI",Roboto,sans-serif}
+main{max-width:30rem;margin:0 auto;padding:1rem 1rem 2rem}
+h1{font-size:1.25rem;margin:.25rem 0 .1rem;font-weight:700}
+.sub{margin:0 0 1rem;color:var(--mute)}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+.seg button{min-height:3rem;border:2px solid var(--line);background:var(--card);color:var(--ink);border-radius:.75rem;font:600 1rem inherit;font-family:inherit}
+.seg button[aria-pressed="true"]{border-color:var(--acc);background:var(--acc);color:var(--on)}
+.hero{text-align:center;padding:1.25rem 0 .5rem}
+.count{font-size:min(40vw,9.5rem);font-weight:800;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.status{color:var(--mute);min-height:1.5rem}
+.msgs{list-style:none;padding:0;margin:.5rem 0 1rem;display:grid;gap:.5rem}
+.msgs li{background:var(--card);border-left:4px solid var(--acc);padding:.6rem .8rem;border-radius:.5rem}
+.msgs li.warn{border-color:var(--warn)}.msgs li.ok{border-color:var(--ok)}
+canvas{width:100%;height:9rem;background:var(--card);border-radius:.75rem;display:block}
+.row{display:grid;grid-template-columns:2fr 1fr;gap:.5rem;margin:1rem 0 .5rem}
+button{font-family:inherit}
+.row button{min-height:3.25rem;border-radius:.75rem;border:2px solid var(--line);background:var(--card);color:var(--ink);font-size:1.05rem;font-weight:700}
+.row .primary{background:var(--acc);border-color:var(--acc);color:var(--on)}
+button:disabled{opacity:.45}
+.link{background:none;border:0;color:var(--acc);font-size:1rem;padding:.5rem 0;text-decoration:underline}
+details{background:var(--card);border-radius:.75rem;padding:.6rem .9rem;margin:.5rem 0}
+summary{font-weight:600}
+.grid{display:grid;grid-template-columns:1fr 6rem;gap:.5rem .75rem;align-items:center;margin-top:.75rem}
+.grid input{width:100%;min-height:2.5rem;font-size:1rem;border:1px solid var(--line);border-radius:.5rem;background:var(--bg);color:var(--ink);padding:0 .5rem}
+.note{color:var(--mute);font-size:.9rem}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+<h1>Live rep counter</h1>
+<p class="sub">Choose the exercise, press Start, and put the phone in your trouser pocket during the countdown.</p>
+<div class="seg" id="seg" role="group" aria-label="Exercise"></div>
+<section class="hero" aria-live="polite">
+<div class="count" id="count">0</div>
+<div class="status" id="status">Ready</div>
+</section>
+<ul class="msgs" id="msgs" aria-live="polite"></ul>
+<canvas id="trace" width="600" height="160" aria-label="Filtered motion signal with detected repetitions"></canvas>
+<div class="row"><button id="start" class="primary">Start</button><button id="stop" disabled>Stop</button></div>
+<button id="demo" class="link">Try a simulated set</button>
+<details>
+<summary>Adjust detection</summary>
+<div class="grid">
+<label for="i_cut">Low-pass cutoff (Hz)</label><input id="i_cut" type="number" step="0.5" inputmode="decimal">
+<label for="i_int">Minimum time between peaks (s)</label><input id="i_int" type="number" step="0.1" inputmode="decimal">
+<label for="i_pf">Prominence (times the signal spread)</label><input id="i_pf" type="number" step="0.1" inputmode="decimal">
+<label for="i_amp">Minimum amplitude</label><input id="i_amp" type="number" step="0.1" inputmode="decimal">
+<label for="i_ppr">Peaks per repetition</label><input id="i_ppr" type="number" step="1" min="1" inputmode="numeric">
+</div>
+</details>
+<p class="note">Repetitions are detected in the browser with the method of the course notebook (acceleration magnitude, low-pass filter, peak detection), applied sample by sample. The exercise is chosen by hand, and the values above are starting points to tune on your own recordings.</p>
+</main>
+<script>
+const EX={
+squat:{label:'Squat',cut:3,minInt:1.2,pf:0.4,muscle:'legs',next:['leg press','lunges']},
+pushup:{label:'Push-up',cut:3,minInt:1.1,pf:0.4,muscle:'chest',next:['cable fly','bench press']},
+lunges:{label:'Lunges',cut:2,minInt:2.0,pf:0.4,muscle:'legs',next:['leg curl','step-up']},
+jumping_jack:{label:'Jumping jack',cut:6,minInt:0.6,pf:0.4,muscle:'cardio and full body',next:['burpees','jump rope']}};
+const COUNTDOWN=5,TRIM=1.0,WINDOW=8;
+const $=id=>document.getElementById(id);
+let ex='squat',cfg={},S=null,listening=false,gotData=false,simTimer=null,tickTimer=null,audio=null,wake=null;
+
+function Biquad(){this.x1=this.x2=this.y1=this.y2=0;}
+Biquad.prototype.set=function(fc,fs){fc=Math.min(fc,fs*0.45);const w=2*Math.PI*fc/fs,c=Math.cos(w),a=Math.sin(w)/(2*Math.SQRT1_2),a0=1+a;
+this.b0=(1-c)/2/a0;this.b1=(1-c)/a0;this.b2=this.b0;this.a1=-2*c/a0;this.a2=(1-a)/a0;};
+Biquad.prototype.step=function(x){const y=this.b0*x+this.b1*this.x1+this.b2*this.x2-this.a1*this.y1-this.a2*this.y2;
+this.x2=this.x1;this.x1=x;this.y2=this.y1;this.y1=y;return y;};
+
+const seg=$('seg');
+Object.keys(EX).forEach(k=>{const b=document.createElement('button');b.textContent=EX[k].label;b.dataset.k=k;b.onclick=()=>{if(S&&S.running)return;select(k)};seg.appendChild(b);});
+function select(k){ex=k;const e=EX[k];cfg={cut:e.cut,minInt:e.minInt,pf:e.pf,minAmp:0.5,ppr:1};
+[...seg.children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));
+$('i_cut').value=cfg.cut;$('i_int').value=cfg.minInt;$('i_pf').value=cfg.pf;$('i_amp').value=cfg.minAmp;$('i_ppr').value=cfg.ppr;
+S=null;render();draw();}
+[['i_cut','cut'],['i_int','minInt'],['i_pf','pf'],['i_amp','minAmp'],['i_ppr','ppr']].forEach(([id,key])=>{
+$(id).oninput=e=>{const v=parseFloat(e.target.value);if(v>0){cfg[key]=key==='ppr'?Math.round(v):v;if(S&&key==='cut')S.bq.set(cfg.cut,S.fs);}};});
+
+function beep(f){try{const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=f||880;g.gain.value=0.12;o.connect(g);g.connect(audio.destination);o.start();o.stop(audio.currentTime+0.07);}catch(e){}}
+const mean=a=>a.reduce((s,x)=>s+x,0)/a.length;
+
+async function enableSensors(){
+if(typeof DeviceMotionEvent==='undefined'){note('This browser does not expose motion sensors. Open the page in Safari on the phone.');return false;}
+if(typeof DeviceMotionEvent.requestPermission==='function'){
+try{const r=await DeviceMotionEvent.requestPermission();if(r!=='granted'){note('Motion access was denied. Turn on Settings, Safari, Motion and Orientation Access, then reload.');return false;}}
+catch(e){note('Motion access could not be requested. Open this page directly in Safari.');return false;}}
+if(!listening){window.addEventListener('devicemotion',onMotion);listening=true;}
+return true;}
+function onMotion(e){const a=e.accelerationIncludingGravity;if(!a||a.x==null)return;gotData=true;onSample(a.x,a.y,a.z,performance.now()/1000);}
+function note(t){if(!S)S=blank();S.notes.push(t);render();}
+
+function blank(){return{running:false,t0:0,fs:60,n:0,dc:null,bq:new Biquad(),v2:0.05,armed:false,trough:Infinity,p1:null,p2:null,lastT:null,lastPeak:-1e9,
+peaks:0,reps:0,gaps:[],lastRepT:null,lastRepWall:null,stopped:false,ended:false,pace:null,trace:[],mark:[],notes:[],went:false};}
+
+async function start(simulate){
+if(S&&S.running)return;
+if(!simulate&&!(await enableSensors()))return;
+audio=audio||new(window.AudioContext||window.webkitAudioContext)();
+try{wake=await navigator.wakeLock.request('screen');}catch(e){}
+const now=performance.now()/1000;
+S=blank();S.running=true;S.t0=now+COUNTDOWN;S.bq.set(cfg.cut,60);
+$('start').disabled=true;$('stop').disabled=false;
+if(simulate)startSim();else{gotData=false;setTimeout(()=>{if(S&&S.running&&!gotData)note('No motion data received. Open this page directly in Safari (not inside another app), allow motion access, and try again.');},2500);}
+tickTimer=setInterval(tick,250);render();}
+
+function onSample(x,y,z,t){
+if(!S||!S.running)return;
+const dt=S.lastT==null?1/60:t-S.lastT;S.lastT=t;if(dt<=0||dt>0.5)return;
+S.fs+=0.05*(1/dt-S.fs);if(S.n++%30===0)S.bq.set(cfg.cut,S.fs);
+const m=Math.hypot(x,y,z);if(S.dc==null)S.dc=m;S.dc+=dt/(2+dt)*(m-S.dc);
+const f=S.bq.step(m-S.dc);S.v2+=dt/4*(f*f-S.v2);
+const age=t-S.t0;
+if(age>=0&&!S.went){S.went=true;beep(1320);}
+if(!S.armed&&age>TRIM){S.armed=true;S.trough=f;}
+if(S.armed){
+const p1=S.p1,p2=S.p2;
+if(p1&&p2&&p1.v>p2.v&&p1.v>=f){
+const prom=p1.v-S.trough,thr=Math.max(cfg.pf*Math.sqrt(S.v2),cfg.minAmp);
+if(prom>=thr&&p1.t-S.lastPeak>=cfg.minInt){peak(p1);S.trough=f;}}
+S.trough=Math.min(S.trough,f);}
+S.p2=S.p1;S.p1={v:f,t};
+S.trace.push({t,v:f});while(S.trace.length&&S.trace[0].t<t-WINDOW)S.trace.shift();
+if(S.n%4===0)draw();}
+
+function peak(p){
+S.lastPeak=p.t;S.peaks++;S.mark.push(p);
+if(S.peaks%cfg.ppr!==0)return;
+S.reps=S.peaks/cfg.ppr;
+if(S.lastRepT!=null)S.gaps.push(p.t-S.lastRepT);
+S.lastRepT=p.t;S.lastRepWall=performance.now()/1000;S.stopped=false;beep(880);
+if(S.gaps.length>=6){const a=mean(S.gaps.slice(0,3)),b=mean(S.gaps.slice(-3));S.pace=b>1.3*a?{a,b}:null;}
+render();}
+
+function tick(){
+if(!S||!S.running)return;
+const now=performance.now()/1000,age=now-S.t0;
+$('status').textContent=age<0?'Put the phone in your pocket: '+Math.ceil(-age):'Counting';
+if(S.reps>0&&!S.stopped){const lim=Math.max(4,2*(S.gaps.length?mean(S.gaps):3));
+if(now-S.lastRepWall>lim){S.stopped=true;render();}}}
+
+function stop(){
+if(!S)return;S.running=false;S.ended=true;clearInterval(tickTimer);clearInterval(simTimer);
+try{wake&&wake.release();}catch(e){}
+$('start').disabled=false;$('stop').disabled=true;$('status').textContent='Set finished';render();}
+
+function render(){
+$('count').textContent=S?S.reps:0;
+if(!S||!S.running)$('status').textContent=S&&S.ended?'Set finished':'Ready';
+const e=EX[ex],L=[];
+if(S){
+if(S.reps>0)L.push([`${e.label}: ${S.reps} ${S.reps===1?'repetition':'repetitions'}.`,'ok']);
+if(S.pace&&!S.stopped&&!S.ended)L.push([`Pace is dropping: ${S.pace.a.toFixed(1)} s per repetition at the start, ${S.pace.b.toFixed(1)} s now.`,'warn']);
+if(S.stopped||(S.ended&&S.reps>0)){
+if(S.stopped&&!S.ended)L.push(['Activity stopped: no repetition for a few seconds.','warn']);
+L.push([`Next, try ${e.next.join(' or ')} (${e.muscle}).`,'']);}
+S.notes.forEach(n=>L.push([n,'warn']));}
+$('msgs').innerHTML='';
+L.forEach(([t,c])=>{const li=document.createElement('li');li.textContent=t;if(c)li.className=c;$('msgs').appendChild(li);});}
+
+function draw(){
+const cv=$('trace'),c=cv.getContext('2d'),W=cv.width,H=cv.height,cs=getComputedStyle(document.body);
+c.clearRect(0,0,W,H);
+if(!S||S.trace.length<2)return;
+const t1=S.trace[S.trace.length-1].t,t0=t1-WINDOW;
+let mx=1;S.trace.forEach(p=>{mx=Math.max(mx,Math.abs(p.v));});
+const X=t=>(t-t0)/WINDOW*W,Y=v=>H/2-v/mx*(H/2-12);
+c.strokeStyle=cs.getPropertyValue('--line');c.lineWidth=1;c.beginPath();c.moveTo(0,H/2);c.lineTo(W,H/2);c.stroke();
+c.strokeStyle=cs.getPropertyValue('--acc');c.lineWidth=3;c.lineJoin='round';c.beginPath();
+S.trace.forEach((p,i)=>{i?c.lineTo(X(p.t),Y(p.v)):c.moveTo(X(p.t),Y(p.v));});c.stroke();
+c.fillStyle=cs.getPropertyValue('--ok');
+S.mark.forEach(p=>{if(p.t>=t0){c.beginPath();c.arc(X(p.t),Y(p.v),7,0,6.3);c.fill();}});}
+
+function startSim(){
+simTimer=setInterval(()=>{
+const tt=performance.now()/1000-S.t0;let ph=-1;
+if(tt>=1.2&&tt<12)ph=(tt-1.2)/1.8;else if(tt>=12&&tt<21.6)ph=6+(tt-12)/3.2;
+const s=ph<0?0:3*Math.pow(Math.sin(Math.PI*ph),2)+0.05*(Math.random()-.5);
+onSample(0.3+0.6*s,0.2+s,9.8+0.4*s,performance.now()/1000);},16);}
+
+$('start').onclick=()=>start(false);$('demo').onclick=()=>start(true);$('stop').onclick=stop;
+select('squat');
+</script>
+</body>
+</html>
